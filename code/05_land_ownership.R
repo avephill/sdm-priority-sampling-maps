@@ -1,0 +1,286 @@
+# Land Ownership Analysis Script
+# This script handles land ownership analysis and intersection with species distribution
+
+# Source configuration
+source("config.R")
+
+# =============================================================================
+# LOAD DATA
+# =============================================================================
+
+# Loading data for land ownership analysis
+
+# Load prepared data
+clean_occ_sf <- readRDS(file.path(data_dir, "clean_occurrence_data.rds"))
+predictors <- rast(file.path(data_dir, "predictor_stack.tif"))
+
+# Load bootstrap results if available
+if(file.exists(file.path(results_dir, "mean_pred.tif"))) {
+  mean_pred <- rast(file.path(results_dir, "mean_pred.tif"))
+  sd_pred <- rast(file.path(results_dir, "sd_pred.tif"))
+  # Bootstrap results loaded
+} else {
+  # Warning: Bootstrap results not found. Run 03_bootstrap_analysis.R first.
+}
+
+# Extract points for plotting
+points <- clean_occ_sf |> 
+  select(decimalLongitude, decimalLatitude)
+
+# Data loaded successfully
+
+# =============================================================================
+# LAND OWNERSHIP DATA PREPARATION
+# =============================================================================
+
+# Loading and preparing land ownership data
+
+# Load land ownership data
+land_ownership <- st_read(landownership_file) |>
+  mutate(Class = case_when(
+    OWN_LEVEL %in% c("City", "County", "Federal", "State", "Tribal") ~ "Public",
+    TRUE ~ "Private"
+  )) |>
+  rename('Ownership Level' = 'OWN_LEVEL') |>
+  select('Ownership Level', Class, geom)
+
+# Create simplified land class data
+land_class <- land_ownership |>
+  select(Class, geom)
+
+# Transform to match analysis CRS
+land_class <- st_transform(land_class, crs = crs_epsg)
+
+# Land ownership data prepared
+# Public land categories identified
+# Private land categories identified
+
+# =============================================================================
+# CREATE HIGH PRIORITY SAMPLING AREAS
+# =============================================================================
+
+create_high_priority_areas <- function(mean_pred, sd_pred, threshold_value, high_variance_percentile) {
+  
+  # Creating high priority sampling areas
+  
+  # Calculate high variance threshold
+  sd_values <- values(sd_pred)
+  high_variance_threshold <- quantile(sd_values, high_variance_percentile, na.rm = TRUE)
+  
+  # Create masks
+  presence_mask <- classify(mean_pred, 
+                           rbind(c(-Inf, threshold_value, 0), 
+                                c(threshold_value, Inf, 1)))
+  variance_mask <- classify(sd_pred, 
+                           rbind(c(-Inf, high_variance_threshold, 0), 
+                                c(high_variance_threshold, Inf, 1)))
+  combined_mask <- presence_mask * variance_mask
+  
+  # Convert to polygon
+  combined_poly <- as.polygons(combined_mask, values = TRUE, dissolve = TRUE)
+  combined_poly <- subset(combined_poly, combined_poly[[1]] == 1) |>
+    st_as_sf()
+  
+  # High priority areas created
+  
+  return(combined_poly)
+}
+
+# =============================================================================
+# LAND OWNERSHIP INTERSECTION ANALYSIS
+# =============================================================================
+
+analyze_land_ownership_intersection <- function(high_priority_areas, land_class, results_dir) {
+  
+  # Analyzing land ownership intersection
+  
+  # Check geometry validity
+  if(!all(st_is_valid(land_class))) {
+    # Warning: Invalid geometries in land_class, attempting to fix
+    land_class <- st_make_valid(land_class)
+  }
+  
+  if(!all(st_is_valid(high_priority_areas))) {
+    # Warning: Invalid geometries in high_priority_areas, attempting to fix
+    high_priority_areas <- st_make_valid(high_priority_areas)
+  }
+  
+  # Check CRS compatibility
+  if(!st_crs(land_class) == st_crs(high_priority_areas)) {
+    # Warning: CRS mismatch, transforming land_class
+    land_class <- st_transform(land_class, st_crs(high_priority_areas))
+  }
+  
+  # Disable S2 for intersection (sometimes needed for complex geometries)
+  sf_use_s2(FALSE)
+  
+  # Perform intersection
+  intersection_ownership <- st_intersection(land_class, high_priority_areas)
+  
+  # Re-enable S2
+  sf_use_s2(TRUE)
+  
+  # Transform to area-preserving projection for area calculations
+  intersection_overlap_dist <- st_transform(intersection_ownership, 3310)
+  
+  # Calculate area in square kilometers
+  intersection_overlap_dist$area_sqkm <- as.numeric(st_area(intersection_overlap_dist)) / 1e6
+  
+  # Summarize by ownership class
+  summary <- intersection_overlap_dist |>
+    group_by(Class) |>
+    summarise(total_area_km2 = sum(area_sqkm, na.rm = TRUE),
+              .groups = "drop")
+  
+  # Calculate percentages
+  total_area <- sum(summary$total_area_km2)
+  summary$percentage <- (summary$total_area_km2 / total_area) * 100
+  
+  # Transform back to original CRS
+  intersection_final <- st_transform(intersection_overlap_dist, crs_epsg)
+  
+  # Land ownership intersection analysis complete
+  
+  return(list(
+    intersection_data = intersection_final,
+    summary = summary,
+    total_area = total_area
+  ))
+}
+
+# =============================================================================
+# VISUALIZATION FUNCTIONS
+# =============================================================================
+
+# Function to create land ownership plot
+plot_land_ownership <- function(land_class, results_dir) {
+  
+  # Creating land ownership plot
+  
+  ownership_plot <- ggplot() +
+    geom_sf(data = land_class, aes(fill = Class)) +
+    scale_fill_manual(values = c("Public" = public_color, "Private" = private_color),
+                     name = "Land Ownership") +
+    theme_minimal() +
+    labs(title = "Land Ownership Distribution") +
+    coord_sf()
+  
+  ggsave(file.path(results_dir, "land_ownership_map.png"),
+         plot = ownership_plot, width = 8, height = 6)
+  
+  return(ownership_plot)
+}
+
+# Function to create intersection plot
+plot_ownership_intersection <- function(intersection_data, predictors, results_dir) {
+  
+  # Creating ownership intersection plot
+  
+  # Get environmental background (MAT)
+  env_df <- predictors[["MAT"]] |>
+    as.data.frame(xy = TRUE) |>
+    rename("env" = 3)
+  
+  # Create plot
+  intersection_plot <- ggplot() +
+    geom_raster(data = env_df, aes(x = x, y = y, fill = env)) +
+    scale_fill_gradient(name = "Temperature", low = "black", high = "white") +
+    ggnewscale::new_scale_fill() +
+    geom_sf(data = intersection_data, aes(fill = Class, color = Class), 
+            size = 0.01, alpha = 0.7) +
+    scale_fill_viridis_d(name = "Land Ownership") +
+    scale_color_viridis_d(guide = "none") +
+    theme_minimal() +
+    labs(title = paste("High Sampling Priority Regions for", species_list),
+         subtitle = "Where variability is in the top 75% and species occurrence is expected",
+         x = "", y = "") +
+    coord_sf()
+  
+  ggsave(file.path(results_dir, "ownership_intersection.png"),
+         plot = intersection_plot, width = 8, height = 6)
+  
+  return(intersection_plot)
+}
+
+# Function to create detailed intersection plot
+plot_detailed_intersection <- function(intersection_data, results_dir) {
+  
+  # Creating detailed intersection plot
+  
+  detailed_plot <- plot(
+    intersection_data["Class"],
+    lwd = 0.2,
+    border = "white",
+    pal = viridis::viridis,
+    main = "Species Overlap by Ownership Class"
+  )
+  
+  return(detailed_plot)
+}
+
+# =============================================================================
+# RUN LAND OWNERSHIP ANALYSIS
+# =============================================================================
+
+# Starting land ownership analysis
+
+# Create basic land ownership plot
+ownership_plot <- plot_land_ownership(land_class, results_dir)
+
+# If bootstrap results are available, perform intersection analysis
+if(file.exists(file.path(results_dir, "mean_pred.tif")) && 
+   file.exists(file.path(results_dir, "threshold_value.csv"))) {
+  
+  # Load threshold value
+  threshold_value <- read.csv(file.path(results_dir, "threshold_value.csv"))$threshold_value
+  
+  # Create high priority areas
+  high_priority_areas <- create_high_priority_areas(
+    mean_pred, sd_pred, threshold_value, high_variance_percentile
+  )
+  
+  # Perform intersection analysis
+  intersection_results <- analyze_land_ownership_intersection(
+    high_priority_areas, land_class, results_dir
+  )
+  
+  # Extract results
+  intersection_data <- intersection_results$intersection_data
+  ownership_summary <- intersection_results$summary
+  total_area <- intersection_results$total_area
+  
+  # Create intersection plots
+  intersection_plot <- plot_ownership_intersection(intersection_data, predictors, results_dir)
+  detailed_plot <- plot_detailed_intersection(intersection_data, results_dir)
+  
+  # Land ownership intersection analysis complete
+  
+} else {
+  # Warning: Bootstrap results not available. Skipping intersection analysis.
+  intersection_data <- NULL
+  ownership_summary <- NULL
+  total_area <- NULL
+}
+
+# =============================================================================
+# SAVE RESULTS
+# =============================================================================
+
+# Saving land ownership analysis results
+
+# Save land ownership data
+st_write(land_class, file.path(results_dir, "land_ownership.gpkg"), delete_dsn = TRUE)
+
+# Save intersection results if available
+if(!is.null(intersection_data)) {
+  st_write(intersection_data, file.path(results_dir, "ownership_intersection.gpkg"), delete_dsn = TRUE)
+  write.csv(ownership_summary, file.path(results_dir, "ownership_summary.csv"), row.names = FALSE)
+}
+
+# Land ownership analysis complete
+
+# =============================================================================
+# PRINT SUMMARY
+# =============================================================================
+
+# Land ownership analysis summary complete
