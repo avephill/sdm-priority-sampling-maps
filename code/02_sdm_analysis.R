@@ -2,7 +2,7 @@
 # This script handles SDM model training, evaluation, and basic analysis
 
 # Source configuration
-source("config.R")
+source("code/config.R")
 
 # =============================================================================
 # LOAD PREPARED DATA
@@ -11,13 +11,14 @@ source("config.R")
 # Loading prepared data
 
 # Load cleaned occurrence data
-clean_occ_sf <- readRDS(file.path(data_dir, "clean_occurrence_data.rds"))
+clean_occ_sf <- st_read(sprintf("%s/intermediate/clean_occurrence_data.gpkg", results_dir))
 
 # Load predictor stack
-predictors <- rast(file.path(data_dir, "predictor_stack.tif"))
+# predictors <- rast(sprintf("%s/intermediate/predictor_stack.tif", results_dir))
+predictors <- rast(sprintf("%s/intermediate/climate_data.tif", results_dir))
 
 # Load study area mask
-custom_mask <- st_read(file.path(data_dir, "study_area_mask.gpkg"))
+custom_mask <- st_read(sprintf("%s/intermediate/study_area_mask.gpkg", results_dir))
 
 # Data loaded successfully
 
@@ -28,41 +29,26 @@ custom_mask <- st_read(file.path(data_dir, "study_area_mask.gpkg"))
 train_sdm <- function(
     species_name, clean_occ_sf, predictors, results_dir,
     n_bg_points = 10000, n_folds = 5, modelmethod = "Maxnet") {
-  
-  message("\n--- Modeling: ", species_name, " ---") 
+  message("\n--- Modeling: ", species_name, " ---")
   species_dir <- file.path(results_dir, gsub(" ", "_", species_name))
   dir.create(species_dir, showWarnings = FALSE, recursive = TRUE)
-  
+
   if (!terra::same.crs(predictors, st_as_sf(clean_occ_sf))) {
     stop("CRS mismatch between predictors and occurrences.")
   }
-  
-  message("\n--- Creating Bias Raster for: ", species_name, " ---") 
-  
+
+  message("\n--- Creating Background Points for: ", species_name, " ---")
+
   # Thin occurrences to one per raster cell
-  occ_thinned <- clean_occ_sf |> 
+  occ_thinned <- clean_occ_sf |>
     mutate(cell = cellFromXY(predictors, st_coordinates(clean_occ_sf))) |>
     group_by(cell) |>
     sample_n(1) |>
     ungroup()
-  
+
   coords <- st_coordinates(occ_thinned)
-  empty_rast <- predictors[[1]]
-  
-  # Create bias raster using kernel density estimation
-  point_dens <- MASS::kde2d(coords[, 1], coords[, 2],
-    n = c(ncol(empty_rast), nrow(empty_rast)),
-    lims = ext(empty_rast) |> as.vector()
-  )
-  point_dens_df <- expand.grid(x = point_dens$x, y = point_dens$y, KEEP.OUT.ATTRS = FALSE)
-  point_dens_df$z <- as.vector(point_dens$z)
-  
-  density_rast <- rast(point_dens_df, type = "xyz", crs = crs(predictors)) |>
-    project(crs(predictors))
-  
-  bias_rast <- density_rast |>
-    resample(predictors, method = "bilinear") |>
-    mask(predictors)
+
+  bias_rast <- rast(sprintf("%s/intermediate/bias_rast.tif", results_dir))
 
   # Generate background points using bias raster
   bias_sampled_cells <- sample(
@@ -75,30 +61,35 @@ train_sdm <- function(
   bg_df <- xyFromCell(predictors[[1]], cell = bias_sampled_cells) |>
     as_tibble() |>
     dplyr::select(x, y)
-    
+
   # Combine occurrences and background points
   all_points <- occ_thinned |>
     st_drop_geometry() |>
-    dplyr::select(x = decimalLongitude, y = decimalLatitude) |> 
-    mutate(Y = 1) |> 
+    dplyr::select(x = decimalLongitude, y = decimalLatitude) |>
+    mutate(Y = 1) |>
     bind_rows(bg_df |> mutate(Y = 0))
+
 
   # Prepare SWD object for SDMtune
   sdm_data <- prepareSWD(
     species = species_name,
-    p = all_points |> filter(Y == 1) |> dplyr::select(x, y), 
-    a = all_points |> filter(Y == 0) |> dplyr::select(x, y), 
-    env = predictors 
+    p = all_points |> filter(Y == 1) |> dplyr::select(x, y),
+    a = all_points |> filter(Y == 0) |> dplyr::select(x, y),
+    env = predictors
   )
 
   # Prepare points for spatial cross-validation
-  sdm_data_pts <- sdm_data@coords |> 
-    cbind(PA = sdm_data@pa) |> 
+  sdm_data_pts <- sdm_data@coords |>
+    cbind(PA = sdm_data@pa) |>
     st_as_sf(coords = c("X", "Y"), crs = crs(occ_thinned), remove = FALSE)
 
   # Handle categorical variables for cross-validation
   cat_layers <- which(sapply(1:nlyr(predictors), function(i) is.factor(predictors[[i]])))
-  predictors_cv <- terra::subset(predictors, cat_layers, negate = TRUE)
+  if (length(cat_layers) > 0) {
+    predictors_cv <- terra::subset(predictors, cat_layers, negate = TRUE)
+  } else {
+    predictors_cv <- predictors
+  }
 
   # Create spatial cross-validation folds
   cv_folds <- cv_spatial(
@@ -110,16 +101,16 @@ train_sdm <- function(
     iteration = 50,
     progress = TRUE
   )
-  
+
   # Train Maxnet model
-  model <- SDMtune::train(method = modelmethod, data = sdm_data, folds = cv_folds) 
+  model <- SDMtune::train(method = modelmethod, data = sdm_data, folds = cv_folds)
 
   # Make predictions
   prediction <- predict(model, data = predictors, type = "cloglog")
 
   # Calculate variable importance
   vi <- varImp(model, permut = 5)
-  
+
   # Create variable importance plot
   varimp.plot <- ggplot(vi, mapping = aes(forcats::fct_reorder(Variable, Permutation_importance, .desc = T), Permutation_importance)) +
     geom_col(fill = vi_color) +
@@ -130,7 +121,7 @@ train_sdm <- function(
       axis.text = element_text(size = 12),
       axis.title.x = element_text(size = 20, face = "bold")
     )
-  
+
   # Create response curves for most important variables
   most_imp_vars <- vi |>
     slice_max(Permutation_importance, n = 4) |>
@@ -152,22 +143,21 @@ train_sdm <- function(
   writeRaster(prediction, file.path(species_dir, "default_prediction.tif"), overwrite = TRUE)
   write.csv(vi, file.path(species_dir, "var_imp.csv"), row.names = FALSE)
   write.csv(sdm_data_pts, file.path(species_dir, "sdm_pts.csv"), row.names = FALSE)
-  writeRaster(bias_rast[[1]], file.path(results_dir, "sampling_bias.tif"), overwrite = TRUE)
-  
+
   ggsave(
-    filename = file.path(results_dir, "varImpPlot.png"),
+    filename = file.path(species_dir, "varImpPlot.png"),
     plot = varimp.plot,
     width = 6, height = 5
   )
-  
+
   ggsave(
-    filename = file.path(results_dir, "responseCurves.png"),
+    filename = file.path(species_dir, "responseCurves.png"),
     plot = rc_plots,
     width = 10, height = 8
   )
-  
+
   message("Modeling complete for ", species_name)
-  
+
   return(list(
     model = model,
     prediction = prediction,
@@ -183,58 +173,58 @@ train_sdm <- function(
 # =============================================================================
 
 evaluate_sdm <- function(modelname, environment, results_dir) {
-  
   metrics_dir <- file.path(results_dir, "metrics")
   dir.create(metrics_dir, showWarnings = FALSE, recursive = TRUE)
-  
+
   n_folds <- seq_along(modelname@models)
-  
+
   message("-----Area Under the Curve (AUC)-----")
   auc <- auc(modelname)
   print(auc)
-  
+
   message("-----True Skill Statistic (TSS)-----")
   tss <- tss(modelname)
   print(tss)
-  
+
   message("-----Akaike Information Criterion (AIC), corrected for small samples-----")
   aic_list <- vector("list", length(n_folds))
   for (i in n_folds) {
     aic_list[[i]] <- aicc(modelname@models[[i]], env = environment)
     print(aic_list[[i]])
   }
-  
+
   # Extract AUC and TSS values
   auc_val <- auc@auc
   tss_val <- tss@TSS
-  
+
   metrics_df <- data.frame(
     Fold = n_folds,
     AUC = rep(auc_val, length(n_folds)),
     TSS = rep(tss_val, length(n_folds)),
     AICc = unlist(aic_list)
   )
-  
+
   write.csv(metrics_df,
-            file = file.path(metrics_dir, "model_evaluation_metrics.csv"),
-            row.names = FALSE)
+    file = file.path(metrics_dir, "model_evaluation_metrics.csv"),
+    row.names = FALSE
+  )
 
   message("-----Receiver Operating Characteristic (ROC) Curves-----")
-  
+
   for (i in n_folds) {
     roc_graph <- plotROC(modelname@models[[i]])
-    
+
     if ("gg" %in% class(roc_graph)) {
       roc_graph <- roc_graph + ggtitle(paste("ROC - Fold", i))
     }
-    
+
     ggsave(
       filename = file.path(metrics_dir, paste0("ROC_Fold_", i, ".png")),
       plot = roc_graph,
       width = 6, height = 5, dpi = 300
     )
   }
-  
+
   invisible(metrics_df)
 }
 
@@ -247,10 +237,10 @@ evaluate_sdm <- function(modelname, environment, results_dir) {
 # Train the model
 sdm_results <- train_sdm(
   species_name = species_list,
-  clean_occ_sf = clean_occ_sf, 
-  predictors = predictors, 
+  clean_occ_sf = clean_occ_sf,
+  predictors = predictors,
   results_dir = results_dir,
-  n_bg_points = n_bg_points, 
+  n_bg_points = n_bg_points,
   n_folds = n_folds,
   modelmethod = modelmethod
 )
@@ -270,7 +260,7 @@ species_vi <- sdm_results$variable_importance
 
 # Evaluate the model
 evaluation_metrics <- evaluate_sdm(
-  modelname = species_model, 
+  modelname = species_model,
   environment = predictors,
   results_dir = results_dir
 )
