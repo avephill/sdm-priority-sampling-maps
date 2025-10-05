@@ -8,18 +8,22 @@ library(ggplot2)
 library(ggnewscale)
 library(viridis)
 library(terra)
+library(tidyterra)
 library(CoordinateCleaner) # Occurrence data cleaning
 library(SDMtune) # SDM workhorse package
 library(furrr) # Parallel processing
 library(blockCV) # For SDM Spatial cross-validation folds
-library(usdm)
+# library(usdm)
 library(maxnet)
-library(tmap)
-library(geodata)
+# library(tmap)
+# library(geodata)
 library(spocc)
-library(plotROC)
+# library(plotROC)
 library(dplyr)
 library(patchwork)
+library(tictoc)
+library(duckdb)
+library(duckdbfs)
 
 # =============================================================================
 # ANALYSIS SETTINGS
@@ -30,6 +34,7 @@ crs_epsg <- 4326 # Standard WGS84 settings
 crs_code <- sprintf("epsg:%s", crs_epsg)
 
 # Species to model - CHANGE THIS FOR YOUR SPECIES
+# Can be a single species or multiple species
 species_list <- c("Diplaucus aurentiacus")
 
 # Number of background points
@@ -48,26 +53,26 @@ modelmethod <- "Maxnet"
 # FILE PATHS - CHANGE THESE FOR YOUR PROJECT
 # =============================================================================
 
-# Results directory - CHANGE this to your desired output directory
-results_dir <- "~/R/Results/Diplaucus/09Jul25"
+# Results directory - outputs will be saved here
+results_dir <- "results/2025-09-25_initial"
 
-# Data directory - CHANGE this to where you store your data
-data_dir <- "~/R/Data/Diplaucus/09Jul25"
+# Data directory - intermediate data files will be saved here
+data_dir <- "data"
 
-# Species occurrence data file - CHANGE to your file path
-occ_data_file <- "~/R/Data/Diplacus_aurantiacus.csv"
+# Species occurrence data file
+occ_data_file <- "data/Diplacus_aurantiacus.csv"
 
-# USA shapefile for mapping - CHANGE to your file path
-usa_shapefile <- "~/R/Data/USA"
+# USA shapefile for mapping
+usa_shapefile <- "data/USA"
 
-# Climate data directory - CHANGE to your file path
-climate_data_dir <- "~/R/Data/wc2.1_30s"
+# Climate data directory
+climate_data_dir <- "data/wc2.1_30s"
 
-# Land cover data file - CHANGE to your file path
-landcover_file <- "~/R/Data/NA_NALCMS_landcover_2020v2_30m.tif"
+# Land cover data file - NOTE: This file doesn't exist in the data directory yet
+landcover_file <- "data/NA_NALCMS_landcover_2020v2_30m.tif"
 
-# Land ownership data file - CHANGE to your file path
-landownership_file <- "~/R/Data/landownership.gpkg"
+# Land ownership data file
+landownership_file <- "data/landownership.gpkg"
 
 # =============================================================================
 # CREATE DIRECTORIES
@@ -82,7 +87,7 @@ dir.create(data_dir, recursive = TRUE, showWarnings = FALSE)
 # =============================================================================
 
 # Number of workers for parallel processing
-n_workers <- 20
+n_workers <- 5
 
 # =============================================================================
 # ANALYSIS PARAMETERS
@@ -95,7 +100,7 @@ buffer_distance <- 50000
 coord_uncertainty_threshold <- 500
 
 # Correlation threshold for variable removal
-correlation_threshold <- 0.95
+correlation_threshold <- 0.9
 
 # VIF threshold for variable removal
 vif_threshold <- 10
