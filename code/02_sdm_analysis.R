@@ -11,7 +11,23 @@ source("code/config.R")
 # Loading prepared data
 
 # Load cleaned occurrence data
-clean_occ_sf <- read_sf(sprintf("%s/intermediate/clean_occurrence_data.gpkg", results_dir))
+clean_occ_sf <- st_read(sprintf("%s/intermediate/clean_occurrence_data.gpkg", results_dir))
+
+sdmcon <- dbConnect(duckdb::duckdb())
+
+sdmcon |> dbExecute("
+INSTALL spatial; LOAD spatial;
+SET memory_limit = '100GB';
+SET preserve_insertion_order = true;
+SET threads TO 2;
+")
+
+sdmcon |> dbExecute(sprintf("
+CREATE OR REPLACE TABLE occ_sf AS
+SELECT * FROM ST_READ('%s/intermediate/clean_occurrence_data.gpkg')
+", results_dir))
+
+clean_occ_db <- sdmcon |> tbl("occ_sf")
 
 # Data loaded successfully
 
@@ -138,9 +154,18 @@ train_sdm <- function(
 
   # Train Maxnet model
   model <- SDMtune::train(method = modelmethod, data = sdm_data, folds = cv_folds)
-
+  # browser()
   # Make predictions
-  prediction <- predict(model, data = species_predictors, type = "cloglog")
+  # prediction <- predict(model, data = species_predictors, type = "cloglog")
+
+  pred_folds <- model@models |>
+    map(function(model) {
+      predict(model, data = species_predictors, type = "cloglog")
+    }) |>
+    rast()
+
+  prediction <- mean(pred_folds)
+  prediction_sd <- stdev(pred_folds)
 
   # Calculate variable importance
   vi <- varImp(model, permut = 5)
@@ -175,6 +200,7 @@ train_sdm <- function(
   # Save outputs
   saveRDS(model, file = file.path(species_dir, "sdm_model.rds"))
   writeRaster(prediction, file.path(species_dir, "default_prediction.tif"), overwrite = TRUE)
+  writeRaster(prediction_sd, file.path(species_dir, "default_prediction_sd.tif"), overwrite = TRUE)
   write.csv(vi, file.path(species_dir, "var_imp.csv"), row.names = FALSE)
   write.csv(sdm_data_pts, file.path(species_dir, "sdm_pts.csv"), row.names = FALSE)
 
@@ -192,14 +218,14 @@ train_sdm <- function(
 
   message("Modeling complete for ", species_name)
 
-  return(list(
-    model = model,
-    prediction = prediction,
-    variable_importance = vi,
-    bias_raster = species_bias_rast,
-    sdm_data = sdm_data,
-    sdm_data_pts = sdm_data_pts
-  ))
+  # return(list(
+  #   model = model,
+  #   prediction = prediction,
+  #   variable_importance = vi,
+  #   bias_raster = species_bias_rast,
+  #   sdm_data = sdm_data,
+  #   sdm_data_pts = sdm_data_pts
+  # ))
 }
 
 # =============================================================================
@@ -271,25 +297,32 @@ evaluate_sdm <- function(modelname, environment, results_dir) {
 # Starting SDM training for multiple species
 
 # Get species list from occurrence data
-# species_to_model <- clean_occ_sf$species |> unique() |> na.omit() |> as.character()
-species_to_model <- c("Abies concolor", "Pinus contorta")
-
+species_to_model <- clean_occ_db |>
+  distinct(species) |>
+  pull(species) |>
+  na.omit() |>
+  as.character()
+# species_to_model <- c("Abies concolor", "Pinus contorta", "Pinus jeffreyi")
+safe_train_sdm <- safely(train_sdm)
 # Train models for each species using map function
-all_sdm_results <- species_to_model |>
+species_to_model |>
   map(function(species_name) {
     message("\n=== Processing species: ", species_name, " ===")
 
-    # Train the model for this species
-    train_sdm(
+    # Train the model for this species with error handling
+    spec_occ_sf <- clean_occ_db |>
+      filter(species == species_name) |>
+      duckdbfs::to_sf(conn = sdmcon, crs = 4326)
+
+    result <- safe_train_sdm(
       species_name = species_name,
-      clean_occ_sf = clean_occ_sf,
+      clean_occ_sf = spec_occ_sf,
       results_dir = results_dir,
       n_bg_points = n_bg_points,
       n_folds = n_folds,
       modelmethod = modelmethod
     )
-  }) |>
-  set_names(species_to_model)
+  })
 
 # SDM training complete for all species
 
