@@ -24,6 +24,7 @@ library(patchwork)
 library(tictoc)
 library(duckdb)
 library(duckdbfs)
+library(stars)
 
 # =============================================================================
 # ANALYSIS SETTINGS
@@ -54,7 +55,8 @@ modelmethod <- "Maxnet"
 # =============================================================================
 
 # Results directory - outputs will be saved here
-results_dir <- "results/2025-09-25_initial"
+results_dir <- "results/2025-10-08_most_ca_species"
+
 
 # Data directory - intermediate data files will be saved here
 data_dir <- "data"
@@ -79,7 +81,7 @@ landownership_file <- "data/landownership.gpkg"
 # =============================================================================
 
 # Create directories if they don't exist
-dir.create(results_dir, recursive = TRUE, showWarnings = FALSE)
+dir.create(sprintf("%s/intermediate", results_dir), recursive = TRUE, showWarnings = FALSE)
 dir.create(data_dir, recursive = TRUE, showWarnings = FALSE)
 
 # =============================================================================
