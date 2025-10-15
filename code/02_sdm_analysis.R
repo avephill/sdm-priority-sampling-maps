@@ -11,7 +11,7 @@ source("code/config.R")
 # Loading prepared data
 
 # Load cleaned occurrence data
-clean_occ_sf <- st_read(sprintf("%s/intermediate/clean_occurrence_data.gpkg", results_dir))
+# clean_occ_sf <- st_read(sprintf("%s/intermediate/clean_occurrence_data.gpkg", results_dir))
 
 sdmcon <- dbConnect(duckdb::duckdb())
 
@@ -299,9 +299,11 @@ evaluate_sdm <- function(modelname, environment, results_dir) {
 # Get species list from occurrence data
 species_to_model <- clean_occ_db |>
   distinct(species) |>
+  arrange(species) |>
   pull(species) |>
   na.omit() |>
   as.character()
+
 # species_to_model <- c("Abies concolor", "Pinus contorta", "Pinus jeffreyi")
 safe_train_sdm <- safely(train_sdm)
 # Train models for each species using map function
@@ -349,7 +351,9 @@ calc_threshold <- function(species_name, results_dir) {
   write_csv(thresh.df, sprintf("%s/thresholds.csv", species_results_dir))
 }
 
-species_to_model |> map(calc_threshold, results_dir = results_dir)
+calc_threshold_safely <- safely(calc_threshold)
+
+species_to_model |> map(calc_threshold_safely, results_dir = results_dir)
 
 # =============================================================================
 # EVALUATE MODELS FOR ALL SPECIES
