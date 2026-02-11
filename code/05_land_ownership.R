@@ -11,21 +11,19 @@ source("config.R")
 # Loading data for land ownership analysis
 
 # Load prepared data
-clean_occ_sf <- readRDS(file.path(data_dir, "clean_occurrence_data.rds"))
-predictors <- rast(file.path(data_dir, "predictor_stack.tif"))
+clean_occ_sf <- read_sf(sprintf("%s/intermediate/clean_occurrence_data.gpkg", results_dir))
+
+# Get species list from occurrence data
+species_to_analyze <- clean_occ_sf$species |> unique()
+message("Running land ownership analysis for ", length(species_to_analyze), " species: ", paste(species_to_analyze, collapse = ", "))
 
 # Load bootstrap results if available
-if(file.exists(file.path(results_dir, "mean_pred.tif"))) {
-  mean_pred <- rast(file.path(results_dir, "mean_pred.tif"))
-  sd_pred <- rast(file.path(results_dir, "sd_pred.tif"))
+if(file.exists(file.path(results_dir, "all_bootstrap_results.rds"))) {
+  all_bootstrap_results <- readRDS(file.path(results_dir, "all_bootstrap_results.rds"))
   # Bootstrap results loaded
 } else {
-  # Warning: Bootstrap results not found. Run 03_bootstrap_analysis.R first.
+  message("Warning: Bootstrap results not found. Run 03_bootstrap_analysis.R first.")
 }
-
-# Extract points for plotting
-points <- clean_occ_sf |> 
-  select(decimalLongitude, decimalLatitude)
 
 # Data loaded successfully
 
@@ -219,65 +217,84 @@ plot_detailed_intersection <- function(intersection_data, results_dir) {
 }
 
 # =============================================================================
-# RUN LAND OWNERSHIP ANALYSIS
+# RUN LAND OWNERSHIP ANALYSIS FOR MULTIPLE SPECIES
 # =============================================================================
 
-# Starting land ownership analysis
+# Starting land ownership analysis for multiple species
 
-# Create basic land ownership plot
+# Create basic land ownership plot (shared across species)
 ownership_plot <- plot_land_ownership(land_class, results_dir)
 
-# If bootstrap results are available, perform intersection analysis
-if(file.exists(file.path(results_dir, "mean_pred.tif")) && 
-   file.exists(file.path(results_dir, "threshold_value.csv"))) {
+# Initialize results storage
+all_intersection_results <- list()
+
+# Perform analysis for each species
+for (species_name in species_to_analyze) {
+  message("\n=== Land ownership analysis for species: ", species_name, " ===")
   
-  # Load threshold value
-  threshold_value <- read.csv(file.path(results_dir, "threshold_value.csv"))$threshold_value
+  # Get species-specific predictor path
+  species_predictors <- rast(file.path(results_dir, gsub(" ", "_", species_name), "species_combined_predictors.tif"))
   
-  # Create high priority areas
-  high_priority_areas <- create_high_priority_areas(
-    mean_pred, sd_pred, threshold_value, high_variance_percentile
-  )
+  # Check if bootstrap results exist for this species
+  species_bootstrap_dir <- sprintf("%s/%s/bootstrapped", results_dir, gsub(" ", "_", species_name))
+  mean_pred_file <- file.path(species_bootstrap_dir, sprintf("bootstrap_%dn_mean_prediction.tif", n_bootstrap))
+  sd_pred_file <- file.path(species_bootstrap_dir, sprintf("bootstrap_%dn_sd_prediction.tif", n_bootstrap))
   
-  # Perform intersection analysis
-  intersection_results <- analyze_land_ownership_intersection(
-    high_priority_areas, land_class, results_dir
-  )
-  
-  # Extract results
-  intersection_data <- intersection_results$intersection_data
-  ownership_summary <- intersection_results$summary
-  total_area <- intersection_results$total_area
-  
-  # Create intersection plots
-  intersection_plot <- plot_ownership_intersection(intersection_data, predictors, results_dir)
-  detailed_plot <- plot_detailed_intersection(intersection_data, results_dir)
-  
-  # Land ownership intersection analysis complete
-  
-} else {
-  # Warning: Bootstrap results not available. Skipping intersection analysis.
-  intersection_data <- NULL
-  ownership_summary <- NULL
-  total_area <- NULL
+  if(file.exists(mean_pred_file) && file.exists(sd_pred_file)) {
+    
+    # Load bootstrap results for this species
+    mean_pred <- rast(mean_pred_file)
+    sd_pred <- rast(sd_pred_file)
+    
+    # Create high priority areas for this species
+    high_priority_areas <- create_high_priority_areas(
+      mean_pred, sd_pred, threshold_value = 0.5, high_variance_percentile
+    )
+    
+    # Perform intersection analysis for this species
+    intersection_results <- analyze_land_ownership_intersection(
+      high_priority_areas, land_class, results_dir, species_name
+    )
+    
+    # Store results
+    all_intersection_results[[species_name]] <- intersection_results
+    # Create intersection plots for this species
+    intersection_plot <- plot_ownership_intersection(intersection_results$intersection_data, species_predictors, results_dir, species_name)
+    detailed_plot <- plot_detailed_intersection(intersection_results$intersection_data, results_dir, species_name)
+    message("Land ownership analysis complete for ", species_name)
+    
+  } else {
+    message("Warning: Bootstrap results not available for ", species_name, ". Skipping intersection analysis.")
+  }
 }
+
+# Land ownership analysis complete for all species
 
 # =============================================================================
 # SAVE RESULTS
 # =============================================================================
 
-# Saving land ownership analysis results
+# Saving land ownership analysis results for all species
 
-# Save land ownership data
+# Save land ownership data (shared across species)
 st_write(land_class, file.path(results_dir, "land_ownership.gpkg"), delete_dsn = TRUE)
 
-# Save intersection results if available
-if(!is.null(intersection_data)) {
-  st_write(intersection_data, file.path(results_dir, "ownership_intersection.gpkg"), delete_dsn = TRUE)
-  write.csv(ownership_summary, file.path(results_dir, "ownership_summary.csv"), row.names = FALSE)
+# Save intersection results for all species
+if(length(all_intersection_results) > 0) {
+  saveRDS(all_intersection_results, file.path(results_dir, "all_intersection_results.rds"))
+  
+  # Create summary across all species
+  all_summaries <- lapply(names(all_intersection_results), function(species_name) {
+    summary_data <- all_intersection_results[[species_name]]$summary
+    summary_data$species <- species_name
+    return(summary_data)
+  })
+  
+  combined_summary <- do.call(rbind, all_summaries)
+  write.csv(combined_summary, file.path(results_dir, "all_species_ownership_summary.csv"), row.names = FALSE)
 }
 
-# Land ownership analysis complete
+# Land ownership analysis complete for all species
 
 # =============================================================================
 # PRINT SUMMARY

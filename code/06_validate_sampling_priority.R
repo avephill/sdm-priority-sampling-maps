@@ -43,18 +43,17 @@ load_validation_data <- function(species_name, test_data_path, results_dir, seed
       species_name |> str_replace("_", " ")
     )
   )
-  # species_occ_sf <- clean_occ_sf |> filter(species == species_name)
 
   # No thinning
-  # occ_ready <- species_occ_sf
+  occ_ready <- species_occ_sf
 
   # Thin occurrences to one per raster cell
   set.seed(seed)
-  occ_ready <- species_occ_sf |>
-    mutate(cell = cellFromXY(predictors, st_coordinates(species_occ_sf))) |>
-    group_by(cell) |>
-    sample_n(1) |>
-    ungroup()
+  # occ_ready <- species_occ_sf |>
+  #   mutate(cell = cellFromXY(predictors, st_coordinates(species_occ_sf))) |>
+  #   group_by(cell) |>
+  #   sample_n(1) |>
+  #   ungroup()
 
   # Load independent test data
   test_data <- st_read(test_data_path)
@@ -753,10 +752,10 @@ all_results <- validate_sampling_methods(
   threshold = .0025,
   test_data_path = "data/expert_maps/quercus_agrifolia_little.gpkg",
   results_dir = results_dir,
-  max_iterations = 30,
+  max_iterations = 100,
   n_bootstrap = 50,
   n_workers = 10,
-  seed = 132410,
+  seed = 13241001,
   model_method = "Maxent"
 )
 toc()
@@ -766,7 +765,7 @@ baseline_test_statistic <- calculate_baseline_test_statistic(
   st_read("data/expert_maps/quercus_agrifolia_little.gpkg"),
   rast(sprintf("%s/species/%s/species_predictors.tif", results_dir, "Quercus_agrifolia")),
   "Quercus_agrifolia",
-  132410
+  1324109
 )
 
 plot_validation_results(all_results$results, baseline_test_statistic, "Quercus_agrifolia", validation_dir)

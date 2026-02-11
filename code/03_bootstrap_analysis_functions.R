@@ -222,7 +222,11 @@ calculate_validation_uncertainty <- function(current_occurrences, bg_points, pre
   }
   pred_wrap <- wrap(predictors)
 
+
+
   tic()
+
+  # browser()
 
   # Run bootstrap replicates
   bootstrap_results <- 1:n_bootstrap |>
@@ -239,7 +243,7 @@ calculate_validation_uncertainty <- function(current_occurrences, bg_points, pre
           p = presence_points |>
             slice_sample(n = round(nrow(presence_points) * .7), replace = FALSE) |>
             dplyr::select(x, y),
-          a = all_points |> filter(Y == 0) |> dplyr::select(x, y) |> slice_sample(n = nrow(bg_points) * .7),
+          a = all_points |> filter(Y == 0) |> dplyr::select(x, y), #|> slice_sample(n = nrow(bg_points) * .7),
           env = predictors,
           verbose = FALSE
         )
@@ -312,7 +316,7 @@ calculate_validation_uncertainty <- function(current_occurrences, bg_points, pre
     # mutate(priority = std_scaled - (mean_scaled) + .01) |>
     # mutate(priority = std_scaled + mean_scaled +.01 ) |>
     # mutate(priority = (std_scaled) - (mean_scaled) + .01) |>
-    mutate(priority = if_else(std > .1, std, .0001)) |> 
+    mutate(priority = if_else(std > .05, std, .0001)) |> 
     mutate(priority = scales::rescale(priority, to = c(0.3, 0.9))) |>
     # mutate(priority = .5) |>
     select(priority)
