@@ -105,8 +105,12 @@ gcon |> dbGetQuery(sprintf("EXPLAIN %s", query))
 gcon |> dbExecute(query)
 
 ## Get species with most observations in California
-species_with_ca_records <- gcon |>
-  tbl("ca_gbif") |>
+## When genus_filter is set in config (e.g. "Astragalus"), restrict to that genus
+species_pool <- gcon |> tbl("ca_gbif")
+if (!is.null(genus_filter)) {
+  species_pool <- species_pool |> filter(genus == .env$genus_filter)
+}
+species_with_ca_records <- species_pool |>
   left_join(gcon |> tbl("species_totals"), by = "species") |>
   group_by(species, species_total_records) |>
   summarise(species_ca_records = n()) |>

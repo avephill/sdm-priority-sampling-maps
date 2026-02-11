@@ -11,12 +11,12 @@
 source("config.R")
 
 # =============================================================================
-# ANALYSIS PIPELINE
+# ANALYSIS PIPELINE FOR MULTIPLE SPECIES
 # =============================================================================
 
-# Step 1: Data Preparation
-source("01_data_prep.R")
-# Data preparation complete
+# Step 1: Project-wide Data Preparation
+source("01_project_data_prep.R")
+# Project-wide data preparation complete
 
 # Step 2: SDM Training and Evaluation
 source("02_sdm_analysis.R")
@@ -27,7 +27,7 @@ source("03_bootstrap_analysis.R")
 # Bootstrap analysis complete
 
 # Step 4: Visualization
-source("04_visualization.R")
+source("04a_visualization.R")
 # Visualization complete
 
 # Step 5: Land Ownership Analysis
@@ -35,66 +35,49 @@ source("05_land_ownership.R")
 # Land ownership analysis complete
 
 # =============================================================================
-# FINAL SUMMARY
+# FINAL SUMMARY FOR MULTIPLE SPECIES
 # =============================================================================
 
-# Analysis complete
+# Analysis complete for multiple species
 
-# Output files created
+# Output files created for each species
 
 # Data preparation outputs
-if(file.exists(file.path(data_dir, "clean_occurrence_data.rds"))) {
-  # Clean occurrence data
+if(file.exists(sprintf("%s/intermediate/clean_occurrence_data.gpkg", results_dir))) {
+  # Clean occurrence data (multi-species)
 }
-if(file.exists(file.path(data_dir, "predictor_stack.tif"))) {
+if(file.exists(sprintf("%s/intermediate/predictor_stack.tif", results_dir))) {
   # Predictor stack
 }
-if(file.exists(file.path(data_dir, "correlations.csv"))) {
+if(file.exists(sprintf("%s/intermediate/correlations.csv", results_dir))) {
   # Correlation analysis
 }
 
-# SDM outputs
-if(file.exists(file.path(results_dir, "final_model.rds"))) {
-  # Final SDM model
+# SDM outputs (per species)
+if(file.exists(file.path(results_dir, "all_sdm_results.rds"))) {
+  # All SDM models
 }
-if(file.exists(file.path(results_dir, "final_prediction.tif"))) {
-  # Final prediction
-}
-if(file.exists(file.path(results_dir, "variable_importance.csv"))) {
-  # Variable importance
+if(file.exists(file.path(results_dir, "species_summary.csv"))) {
+  # Species summary
 }
 
-# Bootstrap outputs
-if(file.exists(file.path(results_dir, "mean_pred.tif"))) {
-  # Bootstrap mean prediction
+# Bootstrap outputs (per species)
+if(file.exists(file.path(results_dir, "all_bootstrap_results.rds"))) {
+  # All bootstrap results
 }
-if(file.exists(file.path(results_dir, "sd_pred.tif"))) {
-  # Bootstrap standard deviation
-}
-if(file.exists(file.path(results_dir, "bootstrap_var_imp_summary.csv"))) {
-  # Bootstrap variable importance
+if(file.exists(file.path(results_dir, "bootstrap_summary.csv"))) {
+  # Bootstrap summary
 }
 
-# Visualization outputs
-if(file.exists(file.path(results_dir, "occurrence_map.png"))) {
-  # Occurrence map
-}
-if(file.exists(file.path(results_dir, "mean_and_points.png"))) {
-  # Mean prediction with points
-}
-if(file.exists(file.path(results_dir, "sd_and_polygon.png"))) {
-  # Standard deviation with polygon
-}
-if(file.exists(file.path(results_dir, "sd_threshold_intersection.png"))) {
-  # High variance intersection
-}
+# Visualization outputs (per species)
+# Each species will have its own occurrence maps and bootstrap visualizations
 
 # Land ownership outputs
 if(file.exists(file.path(results_dir, "land_ownership.gpkg"))) {
   # Land ownership data
 }
-if(file.exists(file.path(results_dir, "ownership_summary.csv"))) {
-  # Ownership summary
+if(file.exists(file.path(results_dir, "all_species_ownership_summary.csv"))) {
+  # Combined ownership summary across all species
 }
 
-# Analysis pipeline complete
+# Analysis pipeline complete for all species

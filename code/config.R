@@ -34,8 +34,12 @@ library(stars)
 crs_epsg <- 4326 # Standard WGS84 settings
 crs_code <- sprintf("epsg:%s", crs_epsg)
 
-# Species to model - CHANGE THIS FOR YOUR SPECIES
-# Can be a single species or multiple species
+# Optional genus filter: restrict to one genus (e.g. "Astragalus") or NULL for no filter (main project)
+genus_filter <- NULL
+# genus_filter <- "Astragalus"
+
+# Species to model - overwritten by 01_project_data_prep.R from occurrence data
+# Can be a single species or multiple species (used only if 01 not run)
 species_list <- c("Diplaucus aurentiacus")
 
 # Number of background points
@@ -55,6 +59,8 @@ modelmethod <- "Maxnet"
 # =============================================================================
 
 # Results directory - outputs will be saved here
+# Main project: e.g. "results/2025-10-08_most_ca_species"
+# Astragalus run: e.g. "results/astragalus_ca"
 results_dir <- "results/2025-10-08_most_ca_species"
 
 
